@@ -1,4 +1,4 @@
-"""Storage: the Qdrant connection, the two local embedding models and the one collection.
+"""Storage and search: the Qdrant connection, three local models and the one collection.
 
 One collection holds two kinds of points, told apart by the "kind" field:
   person  - one profile, identified by person_id
@@ -11,6 +11,7 @@ import os
 import time
 
 from fastembed import SparseTextEmbedding, TextEmbedding
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 from qdrant_client import QdrantClient, models
 
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
@@ -18,7 +19,9 @@ MODELS_DIR = os.environ.get("MODELS_DIR", "/opt/models")  # filled by build.sh
 DENSE_MODEL = "BAAI/bge-small-en-v1.5"  # keep both names the same as in build.sh
 DENSE_SIZE = 384                        # length of one dense vector from that model
 SPARSE_MODEL = "Qdrant/bm25"
+RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"  # also named in build.sh
 COLLECTION = "memory"
+FETCH = 20  # records pulled by hybrid search before reranking
 
 
 class Store:
@@ -28,6 +31,7 @@ class Store:
         # local_files_only: never try to download at runtime, the container is offline
         self.dense = TextEmbedding(DENSE_MODEL, cache_dir=MODELS_DIR, local_files_only=True)
         self.sparse = SparseTextEmbedding(SPARSE_MODEL, cache_dir=MODELS_DIR, local_files_only=True)
+        self.reranker = TextCrossEncoder(RERANK_MODEL, cache_dir=MODELS_DIR, local_files_only=True)
         self.ensure_collection()
 
     def _wait_for_qdrant(self, seconds: float) -> None:
@@ -101,6 +105,30 @@ class Store:
             COLLECTION, query=self.embed_dense([text], query=True)[0], using="dense", limit=len(ids),
             query_filter=models.Filter(must=[models.HasIdCondition(has_id=ids)])).points
         return {h.id: h.score for h in hits}
+
+    def hybrid_search(self, text: str, statuses: tuple[str, ...], limit: int = FETCH) -> list[dict]:
+        """Records matching `text` by meaning (dense) and by words (BM25), the two rankings
+        merged with Reciprocal Rank Fusion."""
+        wanted = models.Filter(must=[
+            models.FieldCondition(key="kind", match=models.MatchValue(value="record")),
+            models.FieldCondition(key="status", match=models.MatchAny(any=list(statuses)))])
+        hits = self.client.query_points(
+            COLLECTION,
+            prefetch=[
+                models.Prefetch(query=self.embed_dense([text], query=True)[0], using="dense",
+                                filter=wanted, limit=limit),
+                models.Prefetch(query=self.embed_sparse([text], query=True)[0], using="bm25",
+                                filter=wanted, limit=limit)],
+            query=models.FusionQuery(fusion=models.Fusion.RRF), limit=limit, with_payload=True).points
+        return [{**h.payload, "id": h.id} for h in hits]
+
+    def rerank(self, query: str, records: list[dict], top: int) -> list[tuple[float, dict]]:
+        """The local cross-encoder reads query and record together; best (score, record) first."""
+        if not records:
+            return []
+        scores = self.reranker.rerank(query, [r["text"] for r in records])
+        ranked = sorted(zip(scores, records), key=lambda pair: pair[0], reverse=True)
+        return [(float(score), record) for score, record in ranked[:top]]
 
     def delete(self, ids: list[str]) -> None:
         """Remove points, vectors and payload included."""

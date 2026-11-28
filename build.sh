@@ -7,9 +7,11 @@ set -e
 
 python - <<'EOF'
 from fastembed import SparseTextEmbedding, TextEmbedding
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-# embedding one string makes sure each model really loads, so a bad download fails the build
+# running each model once makes sure it really loads, so a bad download fails the build
 list(TextEmbedding("BAAI/bge-small-en-v1.5", cache_dir="/opt/models").embed(["warm up"]))
 list(SparseTextEmbedding("Qdrant/bm25", cache_dir="/opt/models").embed(["warm up"]))
+list(TextCrossEncoder("Xenova/ms-marco-MiniLM-L-6-v2", cache_dir="/opt/models").rerank("warm up", ["warm up"]))
 print("models saved to /opt/models")
 EOF

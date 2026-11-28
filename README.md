@@ -309,9 +309,12 @@ docker compose -f docker-compose.yml -f compose.extra.yml -f compose.dashboard.y
 The practice persona in `data/dev/persona_a/` is used for local tests and the demo. Nothing from
 it is built into the code.
 
-**Memory so far:** `/message` builds a profile for the user and each person they deal with
-(`memory.py`, `extract.py`, `store.py`). Retrieval is not built yet, so `/answer` replies
-"I don't know." and `/act` does nothing.
+**How memory works:** `/message` builds a profile for the user and each person they deal with
+(`memory.py`, `extract.py`). Each new fact is compared with the closest older records (hybrid
+dense + BM25 search fused with RRF, then a local reranker), and a model gate (`reconcile.py`)
+decides UPDATE, INSERT, DELETE or NOOP; old records are kept, marked replaced or cancelled.
+Forget requests delete permanently. `/answer` retrieves the same way, sends only records above
+a score cut-off to the model, and otherwise says "I don't know." `/act` is not implemented.
 
 ```bash
 # rule checks with made-up data and no model calls (wipes stored memory)
@@ -329,7 +332,8 @@ docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scr
 | `fastembed` 0.7.4 | runs the embedding models locally on CPU |
 | `BAAI/bge-small-en-v1.5` | dense embeddings (384 dimensions) |
 | `Qdrant/bm25` | sparse BM25 term vectors |
-| `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (reads each incoming message) |
+| `Xenova/ms-marco-MiniLM-L-6-v2` | local reranker (cross-encoder) |
+| `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (extraction, update gate, answers) |
 
 ---
 

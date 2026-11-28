@@ -31,6 +31,7 @@ def main() -> None:
             for r in rows:
                 flags = "" if r["status"] == "current" else f" <{r['status']}>"
                 flags += " <needs confirmation>" if r["needs_confirmation"] else ""
+                flags += f" <clashes with {len(r['clash_ids'])}>" if r.get("clash_ids") else ""
                 with_ = [x for x in r["person_ids"] if x != pid]
                 print(f"    {r['text']}{flags}  ({r['source_message_id']}, said by {r['said_by']}"
                       f"{', with ' + ', '.join(with_) if with_ else ''})")

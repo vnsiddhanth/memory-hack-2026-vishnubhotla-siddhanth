@@ -32,9 +32,7 @@ One fact per record: a locker number and a gym habit are two records.
  "records": [{"people":["me","p1"],"section":"preference|meetup|message|money|change|location",
               "text":"one self-contained sentence naming who and what",
               "time":"ISO 8601 or YYYY-MM-DD of the appointment or deadline, else null",
-              "place":null,"reported_from":null}],
- "updates": [{"people":["p1"],"old_time":null,"old_place":null,"keywords":["topic words"]}],
- "cancels": [{"people":[],"time":null,"place":null,"keywords":["topic words"],"reason":""}],
+              "place":null,"reported_from":null,"proposal":false}],
  "forgets": [{"quote":"the user's exact words","people":[],"time":null,"place":null,
               "keywords":["topic words"]}],
  "job_changed": false
@@ -50,11 +48,10 @@ Sections: preference = diet, birthday, allergy, habits, routines, any personal d
 meetup = appointments and engagements; message = what someone said or asked;
 money = payments, debts, splits; change = changed or cancelled plans and other updates;
 location = places and moves.
-updates: when this message changes something already known, say how to find the OLD fact
-(who, old time, old place, topic) and put the NEW fact in records, complete, keeping the
-details that did not change.
-cancels: a plan is called off, or postponed with no new time. Put it here, NEVER in updates.
-Also add a record saying so.
+When something is changed, moved or called off, write a record saying exactly what changed or
+was called off, with the details that did not change.
+proposal: true when it is only a suggestion, question or "maybe" that nobody has confirmed.
+An announced decision or change, and an acceptance of a suggestion, are not proposals.
 forgets: ONLY when the user asks you to forget or delete something. Do not add records about
 the forgotten thing. A cancellation is not a forget.
 job_changed: true only if the user says their own job changed."""
@@ -90,8 +87,8 @@ def candidates(message: dict, people: list[dict], records: list[dict]) -> list[s
         named = words(f"{p.get('name', '')} {p.get('role', '')}") - {"dr", "mr", "mrs", "m", "the", "and", "of"}
         if not (named & seen or any(h in text for h in handles)):
             continue
-        facts = [r["text"][:120] for r in records
-                 if p["person_id"] in r["person_ids"] and r["status"] == "current"
+        facts = [("proposed: " if r["status"] == "proposed" else "") + r["text"][:120] for r in records
+                 if p["person_id"] in r["person_ids"] and r["status"] in ("current", "proposed")
                  and r["section"] in ("preference", "meetup")][-MAX_FACTS_SHOWN:]
         lines.append(json.dumps({"person_id": p["person_id"], "name": p.get("name"), "slack": p.get("slack"),
                                  "emails": p.get("emails"), "role": p.get("role"), "activities": facts},
@@ -123,6 +120,6 @@ def parse(reply: str) -> dict:
         raise ValueError("no JSON object in the model reply")
     data = json.loads(reply[start:end + 1])  # JSONDecodeError is a ValueError
     out = {k: [x for x in (data.get(k) or []) if isinstance(x, dict)]
-           for k in ("people", "records", "updates", "cancels", "forgets")}
+           for k in ("people", "records", "forgets")}
     out["job_changed"] = data.get("job_changed") is True
     return out
