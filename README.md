@@ -290,6 +290,49 @@ Leave Hawk Eye running until it says collection has stopped. After the event:
 
 ---
 
+## Running this project
+
+The service needs Qdrant, so always include `compose.extra.yml`:
+
+```bash
+docker compose -f docker-compose.yml -f compose.extra.yml up --build -d
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/check_qdrant.py
+```
+
+To open the Qdrant dashboard (`http://localhost:6333/dashboard`, this machine only), add the
+local-only file:
+
+```bash
+docker compose -f docker-compose.yml -f compose.extra.yml -f compose.dashboard.yml up --build -d
+```
+
+The practice persona in `data/dev/persona_a/` is used for local tests and the demo. Nothing from
+it is built into the code.
+
+**Memory so far:** `/message` builds a profile for the user and each person they deal with
+(`memory.py`, `extract.py`, `store.py`). Retrieval is not built yet, so `/answer` replies
+"I don't know." and `/act` does nothing.
+
+```bash
+# rule checks with made-up data and no model calls (wipes stored memory)
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/check_memory.py
+# print every stored profile
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/show_profiles.py
+```
+
+**Libraries and models**
+
+| What | Used for |
+|---|---|
+| Qdrant `v1.15.1` (server image) | vector database |
+| `qdrant-client` 1.15.1 | Python client |
+| `fastembed` 0.7.4 | runs the embedding models locally on CPU |
+| `BAAI/bge-small-en-v1.5` | dense embeddings (384 dimensions) |
+| `Qdrant/bm25` | sparse BM25 term vectors |
+| `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (reads each incoming message) |
+
+---
+
 ## What's in this repository
 
 | Path | What | Yours to edit? |

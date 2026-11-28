@@ -1,3 +1,4 @@
-# The starter uses only the standard library. Add what you need, e.g.:
-# sentence-transformers
-# numpy
+# Qdrant client (kept in step with the server image in compose.extra.yml)
+qdrant-client==1.15.1
+# Local dense + BM25 embeddings on CPU (ONNX, no torch)
+fastembed==0.7.4

@@ -1,0 +1,18 @@
+# Extra services, loaded with:
+#   docker compose -f docker-compose.yml -f compose.extra.yml up --build
+services:
+  memory:
+    depends_on: [qdrant]
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+  qdrant:
+    image: qdrant/qdrant:v1.15.1
+    environment:
+      - QDRANT__TELEMETRY_DISABLED=true   # offline at evaluation: nothing may phone home
+    volumes:
+      - qdrant_data:/qdrant/storage       # memory survives restarts; POST /reset wipes it
+    # no "ports": only the memory service talks to Qdrant, and a fixed host port could
+    # clash when several submissions run on one machine
+
+volumes:
+  qdrant_data:

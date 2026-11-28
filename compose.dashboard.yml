@@ -1,0 +1,6 @@
+# Local development and demo only: opens the Qdrant dashboard at
+# http://localhost:6333/dashboard (reachable from this machine only).
+#   docker compose -f docker-compose.yml -f compose.extra.yml -f compose.dashboard.yml up --build
+services:
+  qdrant:
+    ports: ["127.0.0.1:6333:6333"]
