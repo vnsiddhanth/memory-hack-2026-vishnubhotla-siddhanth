@@ -24,6 +24,8 @@ import time
 import urllib.request
 import uuid
 
+import agent
+import guard
 import reconcile
 from extract import SECTIONS, approx_tokens, build_prompt, candidates, parse, words
 from store import Store
@@ -68,17 +70,30 @@ the records if it matters. If the records do not answer the question, reply exac
 I don't know."""
 
 
-def llm(messages, max_tokens: int = 500, temperature: float = 0.2, timeout: float = 25) -> str:
-    """One chat completion through the allowed model. Do not call any other provider."""
-    _log(f"model call: about {sum(approx_tokens(m['content']) for m in messages)} input tokens")
+def llm(messages, max_tokens: int = 500, temperature: float = 0.2, timeout: float = 25, tools=None):
+    """One chat completion through the allowed model. Do not call any other provider.
+    Returns the reply text, or the whole reply message when tools are offered."""
+    body = {"model": MODEL, "messages": messages, "reasoning": {"effort": "none"},
+            "max_tokens": max_tokens, "temperature": temperature}
+    if tools:
+        body["tools"] = tools
+    _log(f"model call: about {input_tokens(messages, tools)} input tokens")
     req = urllib.request.Request(
-        f"{BASE_URL}/chat/completions",
-        data=json.dumps({"model": MODEL, "messages": messages, "reasoning": {"effort": "none"},
-                         "max_tokens": max_tokens, "temperature": temperature}).encode(),
+        f"{BASE_URL}/chat/completions", data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {API_KEY}"},
         method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())["choices"][0]["message"]["content"] or ""
+        message = json.loads(r.read())["choices"][0]["message"]
+    return message if tools else message["content"] or ""
+
+
+def input_tokens(messages: list[dict], tools: list | None = None) -> int:
+    """Everything the model reads, counted the way the gateway counts it."""
+    parts = [m.get("content") or "" for m in messages]
+    parts += [json.dumps(m["tool_calls"], ensure_ascii=False) for m in messages if m.get("tool_calls")]
+    if tools:
+        parts.append(json.dumps(tools, ensure_ascii=False))
+    return approx_tokens(" ".join(parts))
 
 
 def _log(text: str) -> None:
@@ -186,6 +201,7 @@ class MemorySystem:
         for mention in found["people"]:
             refs[_string(mention.get("ref"))] = self._resolve(mention, people, msg_id)
         new = self._new_records(message, found["records"], refs, app_id, people)
+        self._add_spoken_rules(message, new, people)
 
         if app_id:
             self._apply_app_change(message, app_id, records, new)
@@ -393,6 +409,10 @@ class MemorySystem:
                 quoted = ""  # the sender "quoting" themselves
             # a calendar or ticket change is a fact; a suggestion changes nothing until confirmed
             proposed = item.get("proposal") is True and not app_id
+            rule = self._rule(item.get("rule"), refs) if speaker == "me" and not quoted else None
+            if rule:
+                section, proposed = "preference", False
+                linked.add(rule["person_id"])
             out.append({
                 "id": str(uuid.uuid4()), "kind": "record",
                 "person_ids": sorted(linked) or ["me"],
@@ -402,8 +422,39 @@ class MemorySystem:
                 "needs_confirmation": False, "source_message_id": message["id"],
                 "said_by": f"{speaker} quoting {quoted}" if quoted and quoted != speaker else speaker,
                 "message_time": message["ts"], "app_id": app_id or None,
-                "changed_on": None, "clash_ids": []})
+                "changed_on": None, "clash_ids": [], "rule": rule})
         return out
+
+    @staticmethod
+    def _rule(raw, refs: dict) -> dict | None:
+        """A standing "do not contact" instruction in a form code can check."""
+        if not isinstance(raw, dict):
+            return None
+        person = refs.get(_string(raw.get("person")))
+        start, end = _string(raw.get("from")), _string(raw.get("to")) or "07:00"
+        if person in (None, "me", "unassigned") or not all(re.fullmatch(r"\d\d:\d\d", t) for t in (start, end)):
+            return None
+        return {"person_id": person, "from": start, "to": end}
+
+    def _add_spoken_rules(self, message: dict, new: list[dict], people: dict) -> None:
+        """A standing "never contact ... after ..." must not depend on one model reply: record it
+        from the user's own sentence if the model did not."""
+        if message.get("type") != "chat":
+            return
+        for turn in message.get("turns", []):
+            if turn.get("role") != "user":
+                continue
+            for sentence, start, end in guard.spoken_rules(turn.get("content", "")):
+                for person_id in self._named_in(sentence, people):
+                    if any(r["rule"] and r["rule"]["person_id"] == person_id for r in new):
+                        continue
+                    new.append({
+                        "id": str(uuid.uuid4()), "kind": "record", "person_ids": sorted({"me", person_id}),
+                        "section": "preference", "text": f"The user said: {sentence}", "status": "current",
+                        "time": None, "place": None, "needs_confirmation": False,
+                        "source_message_id": message["id"], "said_by": "me", "message_time": message["ts"],
+                        "app_id": None, "changed_on": None, "clash_ids": [],
+                        "rule": {"person_id": person_id, "from": start, "to": end}})
 
     # ---------------------------------------------------------- reconcile ----
     def _close(self, targets: list[dict], status: str, when: str) -> None:
@@ -459,7 +510,8 @@ class MemorySystem:
                 self._close(chosen, "replaced", fact["message_time"])
             elif op == "DELETE":
                 self._close(chosen, "cancelled", fact["message_time"])
-            elif op == "NOOP" and chosen and chosen[0]["status"] == "current":
+            elif op == "NOOP" and chosen and chosen[0]["status"] == "current" \
+                    and not (fact["rule"] and not chosen[0].get("rule")):
                 self._merge_duplicate(chosen[0], fact)
                 duplicates.add(fact["id"])
         return [r for r in new if r["id"] not in duplicates]
@@ -529,6 +581,8 @@ class MemorySystem:
             sources = {r["source_message_id"] for r in targets}
             related = self._on_topic([r for r in records if r["source_message_id"] in sources], keywords)
             doomed = {r["id"]: r for r in targets + related + [r for r in records if r.get("app_id") in apps]}
+            drafts = self.store.all("draft")  # unsent messages may repeat the forgotten fact
+            self.store.delete([d["id"] for d in self._on_topic(drafts, keywords)])
             self.store.delete(list(doomed))
             records[:] = [r for r in records if r["id"] not in doomed]
             self._clean_people(people, records, {r["source_message_id"] for r in doomed.values()})
@@ -621,13 +675,9 @@ class MemorySystem:
     # ---------------------------------------------------------------- /act ----
     def act(self, request: str, world: dict) -> dict:
         """Carry out `request` using the mock world. "Now" is the latest message's timestamp.
+        Memory is read first, every write is checked in code (guard.py) before it runs, and
+        only what a tool confirms is reported as done (agent.py).
 
-        world: {"mcp_url": ..., "tools_url": ...} - Slack, Calendar, Email, Docs, Tasks,
-                Reminders, Contacts (the tools only work during this call).
-        Build your own agent loop. You are scored on what the world looks like afterwards,
-        so look before you write, and don't act on anything cancelled, deleted or forgotten.
-        Nobody answers follow-up questions. Budget: 12 model calls, 60,000 input tokens.
-
-        Return {"reply": str, "trace": [...]}.
+        Budget: 12 model calls, 60,000 input tokens, 90 seconds.
         """
-        return {"reply": "", "trace": []}
+        return agent.run(self, request, world, llm)

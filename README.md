@@ -314,11 +314,20 @@ it is built into the code.
 dense + BM25 search fused with RRF, then a local reranker), and a model gate (`reconcile.py`)
 decides UPDATE, INSERT, DELETE or NOOP; old records are kept, marked replaced or cancelled.
 Forget requests delete permanently. `/answer` retrieves the same way, sends only records above
-a score cut-off to the model, and otherwise says "I don't know." `/act` is not implemented.
+a score cut-off to the model, and otherwise says "I don't know."
+
+**How `/act` works** (`agent.py`, `guard.py`): memory is read first, and only the tools the
+request needs are loaded. Reads run directly. Every write is checked in code before it runs:
+right recipient (namesakes settled by activity in memory), standing "do not contact" rules,
+cancelled or proposed plans, clashes with the calendar or dated memories, delegated times, and
+names the request and memory do not support. A message blocked by a rule is kept as a
+PENDING_APPROVAL draft until you say "send it now" or "schedule it". Only tool-confirmed
+actions are reported and remembered.
 
 ```bash
-# rule checks with made-up data and no model calls (wipes stored memory)
+# rule checks with made-up data and no model calls (both wipe stored memory)
 docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/check_memory.py
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/check_act.py
 # print every stored profile
 docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/show_profiles.py
 ```
@@ -333,7 +342,7 @@ docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scr
 | `BAAI/bge-small-en-v1.5` | dense embeddings (384 dimensions) |
 | `Qdrant/bm25` | sparse BM25 term vectors |
 | `Xenova/ms-marco-MiniLM-L-6-v2` | local reranker (cross-encoder) |
-| `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (extraction, update gate, answers) |
+| `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (extraction, update gate, answers, actions) |
 
 ---
 

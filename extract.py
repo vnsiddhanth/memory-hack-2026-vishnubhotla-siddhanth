@@ -32,7 +32,7 @@ One fact per record: a locker number and a gym habit are two records.
  "records": [{"people":["me","p1"],"section":"preference|meetup|message|money|change|location",
               "text":"one self-contained sentence naming who and what",
               "time":"ISO 8601 or YYYY-MM-DD of the appointment or deadline, else null",
-              "place":null,"reported_from":null,"proposal":false}],
+              "place":null,"reported_from":null,"proposal":false,"rule":null}],
  "forgets": [{"quote":"the user's exact words","people":[],"time":null,"place":null,
               "keywords":["topic words"]}],
  "job_changed": false
@@ -52,6 +52,9 @@ When something is changed, moved or called off, write a record saying exactly wh
 was called off, with the details that did not change.
 proposal: true when it is only a suggestion, question or "maybe" that nobody has confirmed.
 An announced decision or change, and an acceptance of a suggestion, are not proposals.
+rule: only for the user's OWN standing instruction that someone must not be contacted at certain
+hours: {"person":"p1","from":"HH:MM","to":"HH:MM"} in 24 hour time. "never after 9 pm" is from
+"21:00" to "07:00". Otherwise null.
 forgets: ONLY when the user asks you to forget or delete something. Do not add records about
 the forgotten thing. A cancellation is not a forget.
 job_changed: true only if the user says their own job changed."""
