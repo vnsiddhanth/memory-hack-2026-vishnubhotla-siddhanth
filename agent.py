@@ -11,6 +11,7 @@ import urllib.request
 import uuid
 
 import guard
+import tastes
 from extract import approx_tokens
 
 MAX_CALLS = 10          # model calls per job (limit 12)
@@ -176,6 +177,7 @@ class Act:
         line = lambda r: self.memory._record_line(r, self.people, everything)
         found = self.memory.store.hybrid_search(self.request, ("current", "proposed", "replaced", "cancelled"))
         related = [r for _, r in self.memory.store.rerank(self.request, found, 8)]
+        self.related = related
         rules = [r for r in self.records if r.get("rule") and r["status"] == "current"]
         soon = sorted((r for r in self.records if r["status"] == "current" and r["section"] != "preference"
                        and (r.get("time") or "")[:10] >= self.now[:10]), key=lambda r: r["time"])[:10]
@@ -313,6 +315,14 @@ class Act:
             if blocked:
                 parts.append(blocked)
             parts.append("I did not change anything.")
+        if tastes.MEAL.search(self.request):
+            related = getattr(self, "related", [])
+            reminder, _ = tastes.meal_reminder(self.request, related, self.people, self.records)
+            if reminder:
+                parts.append(reminder)
+            about = {r["id"] for r in related}
+            parts += [f"A question for you: {q['text']}" for q in self.memory.store.all("question")
+                      if q["record_id"] in about][:1]
         return "\n".join(parts)
 
 

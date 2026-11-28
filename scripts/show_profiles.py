@@ -35,6 +35,8 @@ def main() -> None:
                 with_ = [x for x in r["person_ids"] if x != pid]
                 print(f"    {r['text']}{flags}  ({r['source_message_id']}, said by {r['said_by']}"
                       f"{', with ' + ', '.join(with_) if with_ else ''})")
+    for q in store.all("question"):
+        print(f"\nPENDING: {q['text']}")
     print(f"\n{len(people)} profile(s), {len(records)} record(s)")
 
 

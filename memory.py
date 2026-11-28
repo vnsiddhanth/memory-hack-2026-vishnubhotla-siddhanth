@@ -27,6 +27,7 @@ import uuid
 import agent
 import guard
 import reconcile
+import tastes
 from extract import SECTIONS, approx_tokens, build_prompt, candidates, parse, words
 from store import Store
 
@@ -202,12 +203,18 @@ class MemorySystem:
             refs[_string(mention.get("ref"))] = self._resolve(mention, people, msg_id)
         new = self._new_records(message, found["records"], refs, app_id, people)
         self._add_spoken_rules(message, new, people)
+        self._add_spoken_health(message, new)
 
         if app_id:
             self._apply_app_change(message, app_id, records, new)
-        new = self._reconcile(new, records, calls, tokens, started)
+        self._contradicted_likes(new, records, people)
+        new = self._reconcile(new, records, calls, tokens, started, people)
         self.store.put([(r["id"], r["text"], self._payload(r)) for r in new])
         records += new
+        for r in new:  # a restriction with no stated period gets the default, and a question
+            if r.get("taste") == "avoid" and not r.get("days"):
+                tastes.ask(self.store, "duration", r, people, message["ts"])
+        tastes.check_expiry(self.store, records, people, message["ts"])
         self._note_clashes(new, records)
 
         # only the user's own words can say their job changed, or ask to forget something
@@ -409,6 +416,11 @@ class MemorySystem:
                 quoted = ""  # the sender "quoting" themselves
             # a calendar or ticket change is a fact; a suggestion changes nothing until confirmed
             proposed = item.get("proposal") is True and not app_id
+            taste = _string(item.get("taste")).lower()
+            taste = taste if taste in tastes.TASTES and _string(item.get("item")) else None
+            days = item.get("days") if isinstance(item.get("days"), int) and 0 < item["days"] < 4000 else None
+            if taste:
+                section, proposed = "preference", False
             rule = self._rule(item.get("rule"), refs) if speaker == "me" and not quoted else None
             if rule:
                 section, proposed = "preference", False
@@ -422,7 +434,10 @@ class MemorySystem:
                 "needs_confirmation": False, "source_message_id": message["id"],
                 "said_by": f"{speaker} quoting {quoted}" if quoted and quoted != speaker else speaker,
                 "message_time": message["ts"], "app_id": app_id or None,
-                "changed_on": None, "clash_ids": [], "rule": rule})
+                "changed_on": None, "clash_ids": [], "rule": rule,
+                "taste": taste, "item": _string(item.get("item")) if taste else None, "days": days,
+                "food": item.get("food") is True,
+                "expires": tastes.add_days(message["ts"], days or tastes.DEFAULT_DAYS) if taste == "avoid" else None})
         return out
 
     @staticmethod
@@ -456,6 +471,49 @@ class MemorySystem:
                         "app_id": None, "changed_on": None, "clash_ids": [],
                         "rule": {"person_id": person_id, "from": start, "to": end}})
 
+    def _add_spoken_health(self, message: dict, new: list[dict]) -> None:
+        """Allergies and "the doctor told me to avoid X" must not depend on one model reply."""
+        if message.get("type") != "chat":
+            return
+        said = " \n".join(t.get("content", "") for t in message.get("turns", []) if t.get("role") == "user")
+        for taste, item, days, sentence in tastes.spoken_health(said):
+            known = [r for r in new if words(item) <= words(r["text"])]
+            if known:  # the model recorded it: make sure it is labelled as health information
+                r = known[0]
+                if r.get("taste") not in tastes.HEALTH:
+                    r.update(taste=taste, item=item, days=days, section="preference", status="current",
+                             expires=tastes.add_days(message["ts"], days or tastes.DEFAULT_DAYS)
+                             if taste == "avoid" else None)
+                continue
+            new.append({
+                "id": str(uuid.uuid4()), "kind": "record", "person_ids": ["me"], "section": "preference",
+                "text": f"The user said: {sentence}", "status": "current", "time": None, "place": None,
+                "needs_confirmation": False, "source_message_id": message["id"], "said_by": "me",
+                "message_time": message["ts"], "app_id": None, "changed_on": None, "clash_ids": [],
+                "rule": None, "taste": taste, "item": item, "days": days,
+                "expires": tastes.add_days(message["ts"], days or tastes.DEFAULT_DAYS) if taste == "avoid" else None})
+
+    def _contradicted_likes(self, new: list[dict], records: list[dict], people: dict) -> None:
+        """Search the saved likes first. The same item turned around ("likes" and "dislikes") is
+        applied at once if plainly ended, and asked about otherwise."""
+        for fact in new:
+            if fact.get("taste") not in tastes.LIKES:
+                continue
+            for old in records:
+                if old["status"] == "current" and old.get("taste") in tastes.LIKES \
+                        and old["taste"] != fact["taste"] and tastes.same_item(old, fact) \
+                        and set(old["person_ids"]) - {"me"} == set(fact["person_ids"]) - {"me"} \
+                        and self._may_change(fact, old):
+                    if tastes.ENDED.search(fact["text"]):
+                        self._close([old], "replaced", fact["message_time"])
+                    else:
+                        self._question_like(old, people, fact["message_time"])
+
+    def _question_like(self, old: dict, people: dict, now: str) -> None:
+        old["needs_confirmation"] = True
+        self.store.set_fields([old["id"]], {"needs_confirmation": True})
+        tastes.ask(self.store, "still_likes", old, people, now)
+
     # ---------------------------------------------------------- reconcile ----
     def _close(self, targets: list[dict], status: str, when: str) -> None:
         """Soft delete: the record stays, marked replaced or cancelled."""
@@ -473,7 +531,7 @@ class MemorySystem:
             self._close(old, "replaced", message["ts"])
 
     def _reconcile(self, new: list[dict], records: list[dict], calls: int, tokens: int,
-                   started: float) -> list[dict]:
+                   started: float, people: dict) -> list[dict]:
         """Compare new facts with older ones and apply the gate's decisions. Returns the new
         records still to be stored. If the gate cannot run, they are all simply inserted."""
         items = []
@@ -483,6 +541,10 @@ class MemorySystem:
             older = [r for r in self.store.hybrid_search(fact["text"], LIVE)
                      if _entered(r) <= _entered(fact) and r["source_message_id"] != fact["source_message_id"]]
             found = [r for _, r in self.store.rerank(fact["text"], older, COMPARE_WITH)]
+            if fact.get("taste") in tastes.LIKES:  # always compare with this person's saved likes
+                saved = [r for r in records if r["status"] == "current" and r.get("taste") in tastes.LIKES
+                         and set(r["person_ids"]) - {"me"} == set(fact["person_ids"]) - {"me"}]
+                found = (saved + [r for r in found if r not in saved])[:COMPARE_WITH]
             if found:
                 items.append((fact, found))
         left = 27 - (time.monotonic() - started)
@@ -506,6 +568,13 @@ class MemorySystem:
             allowed = {r["id"] for r in shown}
             chosen = [by_id[olds[t]["id"]] for t in targets if t in olds and olds[t]["id"] in allowed]
             chosen = [r for r in chosen if r["status"] in LIVE and self._may_change(fact, r)]
+            if op in ("UPDATE", "DELETE", "ASK") and fact.get("taste") in tastes.LIKES:
+                # a different liked item never silently replaces a saved one: ask instead
+                unsure = [r for r in chosen if r.get("taste") in tastes.LIKES
+                          and (op == "ASK" or not tastes.same_item(r, fact))]
+                for r in unsure:
+                    self._question_like(r, people, fact["message_time"])
+                chosen = [r for r in chosen if r not in unsure]
             if op == "UPDATE":
                 self._close(chosen, "replaced", fact["message_time"])
             elif op == "DELETE":
@@ -520,6 +589,10 @@ class MemorySystem:
     def _may_change(fact: dict, old: dict) -> bool:
         """Someone else's words cannot overrule a preference the user stated."""
         own = fact["said_by"] in ("me", "assistant")
+        if old.get("taste") in tastes.HEALTH:
+            # an allergy or restriction only changes when that very item is named as changed
+            named = words(old.get("item") or "") <= words(fact["text"])
+            return own and named and (fact.get("taste") in tastes.HEALTH or bool(tastes.ENDED.search(fact["text"])))
         return own or not (old["section"] == "preference" and old["said_by"] == "me")
 
     def _merge_duplicate(self, kept: dict, repeat: dict) -> None:
@@ -583,6 +656,7 @@ class MemorySystem:
             doomed = {r["id"]: r for r in targets + related + [r for r in records if r.get("app_id") in apps]}
             drafts = self.store.all("draft")  # unsent messages may repeat the forgotten fact
             self.store.delete([d["id"] for d in self._on_topic(drafts, keywords)])
+            self.store.delete([q["id"] for q in self.store.all("question") if q["record_id"] in doomed])
             self.store.delete(list(doomed))
             records[:] = [r for r in records if r["id"] not in doomed]
             self._clean_people(people, records, {r["source_message_id"] for r in doomed.values()})
@@ -613,6 +687,12 @@ class MemorySystem:
         now = people.get("me", {}).get("now")
         if not now:
             return self._abstain("memory is empty")
+        records = self.store.all("record")
+        listing, rows = tastes.message_list(question, people, records, self.store.all("draft"))
+        if listing:  # a request to see messages is answered by listing them, without the model
+            return {"answer": listing,
+                    "evidence": [{"message_id": r["source_message_id"], "text": r["text"]} for r in rows],
+                    "trace": [{"step": "listed stored messages", "count": len(rows)}]}
         found = self.store.hybrid_search(question, ALL_STATUSES)
         ranked = self.store.rerank(question, found, ANSWER_WITH)
         used = [record for score, record in ranked if score >= ANSWER_MIN_SCORE]
@@ -621,7 +701,7 @@ class MemorySystem:
                   "kept": len(used)}]
         if not used:
             return self._abstain("no record cleared the score cut-off", trace)
-        everything = {r["id"]: r for r in self.store.all("record")}
+        everything = {r["id"]: r for r in records}
         when = dt.datetime.fromisoformat(now)
         head = f"Now: {now} ({when:%A}).\nQuestion: {question}\n\nRECORDS\n"
         while True:
@@ -639,6 +719,15 @@ class MemorySystem:
             return self._abstain("the model call failed", trace)
         if not reply or reply.lower().replace("’", "'").startswith("i don't know"):
             return self._abstain("the records do not answer it", trace)
+        reminder, extra = tastes.meal_reminder(question, used, people, records)
+        if reminder:
+            reply = f"{reply}\n{reminder}"
+        # a waiting question is raised only when it concerns what was just used
+        about = {r["id"] for r in used}
+        waiting = [q["text"] for q in self.store.all("question") if q["record_id"] in about]
+        if waiting:
+            reply = f"{reply}\nA question for you: {waiting[0]}"
+        used = used + [r for r in extra if r not in used]
         return {"answer": reply,
                 "evidence": [{"message_id": r["source_message_id"], "text": r["text"]} for r in used],
                 "trace": trace + [{"step": "answered from records", "record_ids": [r["id"] for r in used]}]}

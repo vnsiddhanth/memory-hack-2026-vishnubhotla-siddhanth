@@ -306,6 +306,17 @@ local-only file:
 docker compose -f docker-compose.yml -f compose.extra.yml -f compose.dashboard.yml up --build -d
 ```
 
+**Tastes, health and the app** (`tastes.py`, `ui.py`, `app.html`): allergies are only added; a
+doctor's "avoid X" lasts 30 days unless stated, then stays marked unconfirmed and is asked
+about; likes are questioned only on a contradiction or hinted change; meal plans get a food
+reminder. The demo page at `http://localhost:8000/app` has the chat, profiles and Pending
+Questions. Load a stream into it with:
+
+```bash
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/feed.py data/dev/persona_a/stream.jsonl
+docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/check_tastes.py
+```
+
 The practice persona in `data/dev/persona_a/` is used for local tests and the demo. Nothing from
 it is built into the code.
 

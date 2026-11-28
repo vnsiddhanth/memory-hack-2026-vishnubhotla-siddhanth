@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory assistant</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2330; --soft:#667085; --line:#e3e6ec; --accent:#3457d5; --warn:#a15c00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b202a; --ink:#e8ebf2; --soft:#9aa4b5; --line:#2b3240; --accent:#7f9cff; --warn:#f0b35c; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { display:grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,1fr); gap:12px; padding:12px; height:100vh; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; min-height:0; min-width:0; overflow-wrap:anywhere; }
+  h2 { font-size:13px; margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
+  .scroll { overflow:auto; padding:12px 14px; flex:1; }
+  .circles { display:flex; flex-wrap:wrap; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); }
+  .circle { width:44px; height:44px; border-radius:50%; border:2px solid var(--line); background:var(--bg); color:var(--ink); font-weight:600; cursor:pointer; }
+  .circle.on { border-color:var(--accent); background:var(--accent); color:#fff; }
+  .msg { padding:8px 12px; border-radius:12px; margin:6px 0; white-space:pre-wrap; max-width:92%; background:var(--bg); }
+  .msg.me { margin-left:auto; background:var(--accent); color:#fff; }
+  .row { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--line); }
+  input { flex:1; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); min-width:0; }
+  button.act { padding:7px 12px; border-radius:8px; border:1px solid var(--accent); background:var(--card); color:var(--accent); cursor:pointer; }
+  h3 { font-size:12px; text-transform:uppercase; color:var(--soft); margin:14px 0 4px; }
+  .rec { border-bottom:1px solid var(--line); padding:6px 0; }
+  .rec.old { opacity:.6; text-decoration:line-through; }
+  .meta { color:var(--soft); font-size:12px; }
+  .warn { color:var(--warn); font-size:12px; font-weight:600; }
+  .q { border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:10px; }
+  .q .opts { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .q .own { display:flex; gap:6px; }
+  .who { display:flex; flex-direction:column; align-items:center; width:62px; }
+  .who span { font-size:11px; color:var(--soft); max-width:62px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @media (max-width: 760px) { main { grid-template-columns:minmax(0,1fr); height:auto; } section { min-height:360px; } }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h2 id="profileTitle">Profiles</h2>
+    <div class="circles" id="circles"></div>
+    <div class="scroll" id="profile"></div>
+  </section>
+  <section>
+    <h2>Chat <span class="meta" id="now"></span></h2>
+    <div class="circles" id="chatCircles"></div>
+    <div class="scroll" id="chat" aria-live="polite"></div>
+    <form class="row" id="form">
+      <input id="text" placeholder="Tell me something, or ask a question" autocomplete="off" aria-label="Message">
+      <button class="act">Send</button>
+    </form>
+  </section>
+  <section>
+    <h2>Pending Questions <span id="count"></span></h2>
+    <div class="scroll" id="questions"></div>
+  </section>
+</main>
+<script>
+"use strict";
+let data = { people: [], questions: [], drafts: [] };
+let selected = "me";
+let inChat = ["me"];
+const $ = id => document.getElementById(id);
+// all stored text is shown with textContent, so nothing in memory can run as page code
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function stamp() {
+  const d = new Date(), p = n => String(Math.abs(n)).padStart(2, "0"), off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+         `${off >= 0 ? "+" : "-"}${p(Math.trunc(off / 60))}:${p(off % 60)}`;
+}
+async function call(path, body) {
+  const options = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const response = await fetch(path, options);
+  const out = await response.json();
+  if (!response.ok) throw new Error(out.error || response.status);
+  return out;
+}
+const initials = name => name === "You" ? "You" : name.split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+function circle(person) {
+  const b = el("button", "circle" + (person.id === selected ? " on" : ""), initials(person.name));
+  b.title = person.name;
+  b.setAttribute("aria-label", "Profile of " + person.name);
+  b.onclick = () => { selected = person.id; draw(); };
+  const wrap = el("div", "who");
+  // the id under the circle tells namesakes apart
+  wrap.append(b, el("span", "", person.id === "me" ? "you" : (person.slack || person.name)));
+  return wrap;
+}
+const SECTIONS = [["preference", "Preferences and health"], ["meetup", "Meetups and appointments"],
+  ["message", "Messages"], ["money", "Money and splits"], ["change", "Changes and updates"], ["location", "Locations"]];
+function drawProfile() {
+  const person = data.people.find(p => p.id === selected) || data.people[0];
+  const box = $("profile");
+  box.replaceChildren();
+  if (!person) { box.append(el("p", "meta", "Nothing remembered yet.")); return; }
+  $("profileTitle").textContent = [person.name, person.slack, person.role].filter(Boolean).join(" · ");
+  for (const [key, title] of SECTIONS) {
+    const rows = person.records.filter(r => r.section === key);
+    if (!rows.length) continue;
+    box.append(el("h3", "", title));
+    for (const r of rows) {
+      const old = r.status === "replaced" || r.status === "cancelled";
+      const item = el("div", "rec" + (old ? " old" : ""));
+      item.append(el("div", "", r.text));
+      const meta = [r.status, r.taste && `${r.taste}: ${r.item}`, r.expires && `until ${r.expires.slice(0, 10)}`,
+                    `from ${r.source_message_id}, said by ${r.said_by}`].filter(Boolean).join(" · ");
+      item.append(el("div", "meta", meta));
+      if (r.needs_confirmation) item.append(el("div", "warn", "Not confirmed by you"));
+      box.append(item);
+    }
+  }
+  if (person.id === "me" && data.drafts.length) {
+    box.append(el("h3", "", "Drafts waiting for approval"));
+    data.drafts.forEach(d => box.append(el("div", "rec", d)));
+  }
+}
+function drawQuestions() {
+  const box = $("questions");
+  box.replaceChildren();
+  $("count").textContent = data.questions.length ? `(${data.questions.length})` : "";
+  if (!data.questions.length) box.append(el("p", "meta", "No open questions."));
+  for (const q of data.questions) {
+    const card = el("div", "q");
+    card.append(el("div", "", q.text));
+    const opts = el("div", "opts");
+    q.options.forEach(o => { const b = el("button", "act", o); b.onclick = () => answer(q, o); opts.append(b); });
+    const own = el("form", "own"), input = el("input");
+    input.placeholder = "Or type your answer";
+    input.setAttribute("aria-label", "Answer: " + q.text);
+    own.append(input, el("button", "act", "Reply"));
+    own.onsubmit = e => { e.preventDefault(); if (input.value.trim()) answer(q, input.value.trim()); };
+    card.append(opts, own);
+    box.append(card);
+  }
+}
+function draw() {
+  $("now").textContent = data.now ? "· latest message " + data.now.slice(0, 16).replace("T", " ") : "";
+  $("circles").replaceChildren(...data.people.map(circle));
+  $("chatCircles").replaceChildren(...data.people.filter(p => inChat.includes(p.id)).map(circle));
+  drawProfile();
+  drawQuestions();
+}
+function say(text, mine) {
+  const node = el("div", "msg" + (mine ? " me" : ""), text);
+  $("chat").append(node);
+  $("chat").scrollTop = $("chat").scrollHeight;
+  return node;
+}
+async function refresh() { data = await call("/app/data"); draw(); }
+// the small circles over the chat: you and whoever the latest exchange names
+function noticePeople(text) {
+  const low = text.toLowerCase();
+  const named = data.people.filter(p => p.id !== "me" && low.includes(p.name.split(" ")[0].toLowerCase())).map(p => p.id);
+  if (named.length) inChat = ["me", ...named];
+}
+async function answer(question, text) {
+  say(question.text, false);
+  say(text, true);
+  try { say((await call("/app/answer", { id: question.id, text, ts: stamp() })).reply, false); await refresh(); }
+  catch (e) { say("Something went wrong: " + e.message, false); }
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  say(text, true);
+  const waiting = say("Thinking…", false);
+  try {
+    const out = await call("/app/chat", { text, ts: stamp() });
+    waiting.textContent = out.reply;
+    (out.questions || []).forEach(q => say(q.text + "  (answer here or under Pending Questions)", false));
+    await refresh();
+    noticePeople(text + " " + out.reply);
+    draw();
+  } catch (err) { waiting.textContent = "Something went wrong: " + err.message; }
+};
+refresh().catch(e => say("Could not load memory: " + e.message, false));
+</script>
+</body>
+</html>

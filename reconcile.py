@@ -6,7 +6,7 @@ import json
 
 from extract import approx_tokens
 
-OPS = ("UPDATE", "INSERT", "DELETE", "NOOP")
+OPS = ("UPDATE", "INSERT", "DELETE", "NOOP", "ASK")
 
 SYSTEM = """You maintain the memory of a personal assistant. You get OLD stored facts and NEW
 facts. For each NEW fact compare it only with the old facts it lists. Match the entity AND the
@@ -22,6 +22,9 @@ confirms an old "proposed" fact. targets = every old fact that is now out of dat
 DELETE: the new fact says old facts no longer hold and gives no new value (called off,
 cancelled, stopped). targets = those facts.
 NOOP: an old fact already says exactly this and nothing is added. targets = that fact.
+ASK: old and new are likes or dislikes and the new one contradicts the old, or hints it changed
+("prefers coffee now", "switched to oat milk") without plainly ending it. targets = those old
+facts. A new like or dislike that contradicts nothing is INSERT, never UPDATE.
 INSERT: anything else: a different attribute or a new fact. targets = [].
 When unsure, INSERT."""
 
