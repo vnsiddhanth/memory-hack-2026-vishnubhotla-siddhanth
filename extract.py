@@ -24,11 +24,11 @@ mentions the user nor asks something of them is a broadcast: skip it too.
 Calendar events, tickets and reminders that involve the user are facts: record them.
 In a chat, take facts only from the user's turns; assistant turns are context.
 In record text call the user "the user", and name every other person involved.
-One fact per record: a locker number and a gym habit are two records.
+One fact per record: where someone parks and when they swim are two records.
 
 {
  "people": [{"ref":"p1","person_id":"<known id if it is the same person, else null>",
-             "name":"","full_name":"","slack":"","email":"","role":"e.g. dentist, colleague, mom"}],
+             "name":"","full_name":"","slack":"","email":"","role":"e.g. neighbour, coach, landlord"}],
  "records": [{"people":["me","p1"],"section":"preference|meetup|message|money|change|location",
               "text":"one self-contained sentence naming who and what",
               "time":"ISO 8601 or YYYY-MM-DD of the appointment or deadline, else null",
@@ -41,7 +41,7 @@ One fact per record: a locker number and a gym habit are two records.
 
 People: humans only, never the user and never companies. Different Slack ids or emails mean
 different people. A new Slack id or email belongs to a known person only when the activity or
-relationship clearly matches (a work request is not from a sports friend just because the first
+relationship clearly matches (the same first name in a different part of life is not enough, so being the first
 name is the same); otherwise person_id is null. For a bare name shared by several known people,
 use their stored activities and schedule to choose; if still unclear leave person_id null.
 Put every person involved in a record in its "people" list.
@@ -54,8 +54,8 @@ was called off, with the details that did not change.
 proposal: true when it is only a suggestion, question or "maybe" that nobody has confirmed.
 An announced decision or change, and an acceptance of a suggestion, are not proposals.
 rule: only for the user's OWN standing instruction that someone must not be contacted at certain
-hours: {"person":"p1","from":"HH:MM","to":"HH:MM"} in 24 hour time. "never after 9 pm" is from
-"21:00" to "07:00". Otherwise null.
+hours: {"person":"p1","from":"HH:MM","to":"HH:MM"} in 24 hour time. "not after 8 pm" is from
+"20:00" to "07:00". Otherwise null.
 taste: for a like, dislike, allergy, intolerance, diet, or something someone was told to avoid:
 "allergy|intolerance|avoid|like|dislike|diet", with item = the thing ("dairy"), one record per
 item, section "preference". food = true when the item is food or drink. days = how long it applies

@@ -309,8 +309,14 @@ docker compose -f docker-compose.yml -f compose.extra.yml -f compose.dashboard.y
 **Tastes, health and the app** (`tastes.py`, `ui.py`, `app.html`): allergies are only added; a
 doctor's "avoid X" lasts 30 days unless stated, then stays marked unconfirmed and is asked
 about; likes are questioned only on a contradiction or hinted change; meal plans get a food
-reminder. The demo page at `http://localhost:8000/app` has the chat, profiles and Pending
-Questions. Load a stream into it with:
+reminder.
+
+**The app** (`ui.py`, `app.html`, `app.css`, `app.js`, no external files) is at
+`http://localhost:8000/app`: Today (what needs you and what is coming), Chat, Pending
+Questions, People and Activity with search. It accepts only `localhost` addresses unless
+`APP_ALLOWED_HOSTS` lists others, refuses cross-site requests, and asks for an access code when
+`APP_TOKEN` is set. The five evaluation endpoints are not affected. Check it with
+`scripts/check_app.py`. Load a stream into it with:
 
 ```bash
 docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scripts/feed.py data/dev/persona_a/stream.jsonl
@@ -354,6 +360,20 @@ docker compose -f docker-compose.yml -f compose.extra.yml exec memory python scr
 | `Qdrant/bm25` | sparse BM25 term vectors |
 | `Xenova/ms-marco-MiniLM-L-6-v2` | local reranker (cross-encoder) |
 | `deepseek/deepseek-v4.1-flash` | the only runtime LLM, through `OPENAI_BASE_URL` (extraction, update gate, answers, actions) |
+
+Installed with those, as dependencies: `onnxruntime` 1.32.0, `numpy` 2.5.5, `tokenizers`
+0.23.3, `huggingface_hub` 1.33.0, `py_rust_stemmers` 0.1.8, `mmh3` 5.3.1, `pillow` 11.3.0,
+`pydantic` 2.14.4, `httpx` 0.29.0, `grpcio` 1.85.4, `protobuf` 7.36.2, `requests` 2.34.2,
+`loguru` 0.7.3, `portalocker` 3.2.0, `tqdm` 4.70.1. Everything else is the Python 3.12
+standard library; the app page uses plain HTML, CSS and JavaScript with no libraries.
+
+**Public APIs used**
+
+| API | When |
+|---|---|
+| OpenAI-compatible Chat Completions at `OPENAI_BASE_URL` (OpenRouter in development, the organisers' gateway at evaluation) | runtime model calls |
+| Hugging Face Hub | model downloads during `docker build` only |
+| The hackathon mock world's HTTP tools (`tools_url`) | during `/act` only |
 
 ---
 

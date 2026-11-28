@@ -34,7 +34,7 @@ CAPITALS_OK = {"i", "hi", "hey", "hello", "thanks", "thank", "am", "pm", "ok", "
 CONTACT = r"(?:messag|ping|text|contact|call|dm|disturb|e-?mail)\w*"
 HOURS = re.compile(r"\b(after|before)\s+(\d{1,2})(?::(\d\d))?\s*(a\.?m\.?|p\.?m\.?)", re.I)
 # a direct instruction from the user: the sentence itself opens with "never ..." or "don't ..."
-SPOKEN = re.compile(r"^\s*(?:(?:oh|and|also|so|please|pls|fyi|note(?: for (?:the )?future)?|reminder|remember)"
+SPOKEN = re.compile(r"^\s*(?:(?:oh|and|also|so|please|pls|fyi|(?:note|rule|reminder|remember)(?:\s+(?:for|to)\s+[a-z ]{1,20})?)"
                     r"[\s,:-]+)*(?:please\s+)?(?:never|don'?t|do not)\s+(?:ever\s+)?" + CONTACT + r"\b", re.I)
 # the same idea as stored text may word it
 STORED = re.compile(r"\b(?:never|not|avoid\w*|don'?t)\b.{0,40}?\b" + CONTACT, re.I)
@@ -45,7 +45,7 @@ NEEDS_WORD = {"calendar_cancel_event": r"cancel|delete|remove|call(ed)? off|drop
 
 
 def hours(text: str) -> tuple[str, str] | None:
-    """The blocked part of the day named by "after 9 pm" or "before 8 am"."""
+    """The blocked part of the day named by "after 8 pm" or "before 8 am"."""
     found = HOURS.search(text)
     if not found:
         return None
@@ -202,7 +202,7 @@ class Job:
                 return f"That plan was cancelled: {reasons[-1] if reasons else r['text']}"
         return None
 
-    def foreign_words(self, text: str, strict: bool = True) -> list[str]:
+    def foreign_words(self, text: str, strict: bool = True, old_dates: bool = True) -> list[str]:
         """Names, codes and (strict) words copied from app results that neither the request nor
         current memory contains: they may be something the user asked to forget. Also dates
         that memory says are out of date."""
@@ -226,12 +226,12 @@ class Job:
             if any(c.isdigit() for c in token):
                 if not re.fullmatch(r"\d{1,2}(am|pm|st|nd|rd|th)?", token.lower()) and len(token) > 2:
                     bad.append(token)
-            elif token[0].isupper() and not starts and token.lower() not in CAPITALS_OK:
+            elif token[0].isupper() and token.lower() not in CAPITALS_OK and (not starts or low in copied):
                 bad.append(token)
             elif strict and len(token) > 4 and low in copied and low not in COMMON:
                 bad.append(token)
         # only outgoing messages must avoid old dates: telling the user what changed is fine
-        return bad + (self._old_dates(text) if strict else [])
+        return bad + (self._old_dates(text) if old_dates else [])
 
     def _old_dates(self, text: str) -> list[str]:
         def day(record):
@@ -248,14 +248,19 @@ class Job:
                 found.append(m[0])
         return found
 
+    def safe(self, label: str) -> str:
+        """An app's title, unless it holds words current memory does not (it may be forgotten)."""
+        return "another entry" if self.foreign_words(str(label), old_dates=False) else str(label)
+
     # ---------------------------------------------------------- calendar ----
     def _busy(self, date: str, ignore_event: str, title: str, old_start: str) -> list[tuple]:
         """(start, end, what) for calendar events and dated memories on one date."""
         zone = self.now.isoformat()[19:]
         events = self.call("calendar_list_events", {"start": f"{date}T00:00:00{zone}",
                                                     "end": f"{date}T23:59:00{zone}"}).get("result") or []
+        self.seen.append(" ".join(str(e.get("title", "")) for e in events))
         busy = [(dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"]),
-                 f"calendar: {e['title']}") for e in events
+                 f"calendar: {self.safe(e['title'])}") for e in events
                 if e.get("status") != "cancelled" and e.get("my_response") != "declined" and e["id"] != ignore_event]
         names = {w for p in self.people.values() for w in name_parts(p["name"])}
         about = content(title) - names
@@ -363,8 +368,9 @@ def check(job: Job, tool: str, args: dict) -> dict | None:
             return {"reason": problem}
     foreign = job.foreign_words(text)
     if foreign:
-        return {"reason": f"The text contains {foreign[:4]}, which neither the request nor current memory "
-                          f"supports. Rewrite it using only those, without that detail."}
+        # the words go to the model only: the reason is shown to the user and must not repeat them
+        return {"reason": "The text held a detail that neither your request nor current memory supports, "
+                          "so it was not sent.", "words": foreign[:4]}
     if tool.startswith("slack_") or tool.startswith("email_"):
         when = str(args.get("send_at", ""))[11:16] if tool == "slack_schedule_message" else job.now.strftime("%H:%M")
         rule = job.rule_against(to, text, when)

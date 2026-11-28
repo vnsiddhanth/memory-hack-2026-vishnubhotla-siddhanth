@@ -81,6 +81,18 @@ class Store:
             models.PointStruct(id=pid, vector={"dense": d, "bm25": s}, payload=payload)
             for (pid, _, payload), d, s in zip(points, dense, sparse)])
 
+    def snapshot(self) -> dict[str, list[dict]]:
+        """Every point grouped by kind, read in one pass (for showing the whole memory)."""
+        out: dict[str, list[dict]] = {"person": [], "record": [], "draft": [], "question": []}
+        offset = None
+        while True:
+            points, offset = self.client.scroll(COLLECTION, limit=512, offset=offset,
+                                                with_payload=True, with_vectors=False)
+            for p in points:
+                out.setdefault(p.payload["kind"], []).append({**p.payload, "id": p.id})
+            if offset is None:
+                return out
+
     def set_fields(self, ids: list[str], fields: dict) -> None:
         """Change some payload fields without re-embedding."""
         if ids:

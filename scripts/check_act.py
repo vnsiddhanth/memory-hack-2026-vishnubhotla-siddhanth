@@ -172,6 +172,10 @@ def main() -> int:
     out = system.act("Send Noor a mail update on my news", {"tools_url": "http://stand-in/tools"})
     check("a forgotten name copied from the apps is blocked", not WRITES)
     check("the closing reply does not state it as news", "I told Noor about Quillon" not in out["reply"])
+    check("the forgotten name is nowhere in the reply or trace", "quillon" not in json.dumps(out).lower())
+    steps[:] = [[("email_search", {"query": "paperwork"})], "Quillon is still waiting for you."]
+    out = system.act("Check my mail", {"tools_url": "http://stand-in/tools"})
+    check("a sentence opening with a forgotten name is dropped", "quillon" not in json.dumps(out).lower())
 
     system.reset()
     print(f"\n{'ALL PASSED' if not FAILED else str(len(FAILED)) + ' FAILED'}")

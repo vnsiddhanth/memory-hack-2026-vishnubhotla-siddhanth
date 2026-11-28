@@ -41,30 +41,50 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _app(self, method, body):
-        """The demo page and its data (ui.py). Not part of the evaluation contract."""
+    def _app(self, method):
+        """The app page and its data (ui.py). Not part of the evaluation contract."""
         import ui
-        code, content_type, data = ui.handle(SYSTEM, method, self.path, body)
+        refusal = ui.refuse(self.path, self.headers)
+        body = {}
+        if method == "POST" and not refusal:
+            length = self.headers.get("Content-Length") or "0"
+            if not length.isdigit() or int(length) > ui.MAX_BODY:
+                refusal = 413, "That request is too large."
+            elif "application/json" not in (self.headers.get("Content-Type") or ""):
+                # JSON only, so another web page cannot post into memory with a plain form
+                refusal = 415, "Send JSON."
+            else:
+                try:
+                    body = json.loads(self.rfile.read(int(length)) or b"{}")
+                except ValueError:
+                    refusal = 400, "The request is not valid JSON."
+        if refusal:
+            code, content_type, data = refusal[0], "application/json", json.dumps({"error": refusal[1]}).encode()
+        else:
+            code, content_type, data = ui.handle(SYSTEM, method, self.path, body)
         self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
+        for name, value in {**ui.HEADERS, "Content-Type": content_type, "Content-Length": str(len(data))}.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
+    def _is_app(self):
+        path = self.path.split("?")[0]
+        return path == "/app" or path.startswith("/app/")
+
     def do_GET(self):
-        if self.path == "/app" or self.path.startswith("/app/"):
-            return self._app("GET", {})
+        if self._is_app():
+            return self._app("GET")
         if self.path == "/health":
             return self._send(200, {"ok": True})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self._is_app():
+            return self._app("POST")
         try:
             n = int(self.headers.get("Content-Length") or 0)
             req = json.loads(self.rfile.read(n) or b"{}")
-            # JSON only, so another web page cannot post into memory with a plain form
-            if self.path.startswith("/app/") and "application/json" in (self.headers.get("Content-Type") or ""):
-                return self._app("POST", req)
             if self.path == "/reset":
                 SYSTEM.reset()
                 return self._send(200, {"ok": True})

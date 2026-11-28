@@ -216,7 +216,7 @@ class Act:
             "person_ids": sorted({w["profile"] for w in who if w and w["profile"]}) or ["me"],
             "section": "meetup" if event else "message",
             "text": f"The assistant did this for the user: {describe(tool, args)}"
-                    + (f" ({result.get('title')})" if event and result.get("title") else ""),
+                    + (f" ({self.job.safe(result['title'])})" if event and result.get("title") else ""),
             "status": "current", "time": result.get("start") or args.get("send_at") or args.get("due"),
             "place": args.get("location"), "needs_confirmation": False,
             "source_message_id": f"act-{self.now}-{len(self.done)}", "said_by": "assistant",
@@ -244,7 +244,10 @@ class Act:
                 reason += " " + self.save_draft(tool, args, verdict["rule"])
             self.waiting[target] = reason
             self.trace.append({"step": "blocked", "tool": tool, "reason": reason})
-            return {"blocked": reason}
+            told = {"blocked": reason}
+            if verdict.get("words"):
+                told["rewrite_without_these_words"] = verdict["words"]
+            return told
         outcome = self.world.call(tool, args)
         self.trace.append({"step": "write", "tool": tool, "ok": "result" in outcome})
         if "result" in outcome:
@@ -304,7 +307,7 @@ class Act:
         """The model's closing words (minus unsupported sentences) plus what code knows."""
         sentences = [s for s in re.split(r"(?<=[.!?])(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)\s+|\n+",
                                          final.strip()) if s]
-        kept = [s for s in sentences if not self.job.foreign_words(s, strict=False)]
+        kept = [s for s in sentences if not self.job.foreign_words(s, old_dates=False)]
         parts = [" ".join(kept)] if kept else []
         if self.done:
             parts.append("Confirmed: " + " | ".join(self.done))
