@@ -137,6 +137,10 @@ def main() -> int:
     check("messages are listed without a model call",
           "bring the tickets" in out["answer"] and not CALLS and out["evidence"])
 
+    CALLS.clear()
+    system.answer("What did Asha say in her message about tickets?")
+    check("a question about a message is answered, not listed", "answer" in CALLS)
+
     # app page and forgetting
     data = app("/app/data")
     check("the page gets profiles with their records", {"me", "asha"} <= {p["id"] for p in data["people"]})

@@ -25,7 +25,8 @@ NOOP: an old fact already says exactly this and nothing is added. targets = that
 ASK: old and new are likes or dislikes and the new one contradicts the old, or hints it changed
 ("prefers coffee now", "switched to oat milk") without plainly ending it. targets = those old
 facts. A new like or dislike that contradicts nothing is INSERT, never UPDATE.
-INSERT: anything else: a different attribute or a new fact. targets = [].
+INSERT: anything else: a different attribute or a new fact. targets = []. Progress that adds to
+earlier progress (more pages read, another session done) keeps the earlier fact: INSERT.
 When unsure, INSERT."""
 
 

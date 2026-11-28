@@ -21,10 +21,12 @@ time, place, source message id, speaker, app id, and where relevant a standing r
 with expiry. Dense (bge-small) and BM25 vectors cover both meaning and exact codes.
 
 ## 3. What happens at recall time
-Hybrid search (RRF, 20 candidates), then a local cross-encoder; at most 5 records above a score
-cut-off reach one model call (under 3,500 tokens) with ids, dates and status. Search always
-returns something, so **two layers say "I don't know"**: the cut-off, and a strictly grounded
-prompt. Evidence is exactly what was used. Meal plans add a food reminder.
+Hybrid search (RRF, 20 candidates), then a local cross-encoder; up to 5 records above a score
+cut-off, plus up to 4 **linked records** sharing a person or date with them, reach one model
+call (under 3,500 tokens) with ids, dates and status. Questions about what is coming or
+important also get **current dated records from today on**. Search always returns something, so
+**two layers say "I don't know"**: the cut-off, and a strictly grounded prompt. Evidence is
+exactly what was used. Meal plans add a food reminder.
 
 ## 4. How a fact changes
 Each new fact is compared with its 5 closest older records by a model gate on **entity and
@@ -35,8 +37,9 @@ change; allergies are only added. "The doctor told me to avoid X" lasts 30 days 
 then stays marked unconfirmed and I am asked again. Unanswered questions stay listed.
 
 ## 5. What a delete removes
-A forget request is permanent, never a soft delete: matching records in every status, related
-facts from the same messages, other versions of the same app item, waiting drafts and
+A forget request is permanent, never a soft delete: matching records in every status (those
+containing the topic's words; closeness in meaning only when none do), related facts from the
+same messages, other versions of the same app item, waiting drafts and
 questions, and profile details learned only from them. No marker or hash remains. In `/act`,
 text or replies holding names or codes that current memory does not support are blocked, so old
 app data cannot bring a forgotten fact back.
@@ -52,21 +55,21 @@ are offered to me. Only tool-confirmed actions are reported and remembered.
 `/message`: extraction plus one gate call when needed (limit 2). `/answer`: 0 or 1 (limit 2).
 `/act`: at most 10 (limit 12). Embedding and reranking run locally; only
 `deepseek/deepseek-v4.1-flash` is called. Practice persona through the organisers' gateway:
-113 calls, about 174,000 input tokens, about $0.02, nothing rejected or over budget; largest
-call about 3,700 tokens. Offline-judge score: 0.7 empty, 74.3 now (runs vary by a few points).
+114 calls, about 189,000 input tokens, about $0.02, nothing rejected or over budget. Offline
+judge score: 0.7 empty, 77.5 now (runs vary by a few points).
 
 ## 8. Tools I coded with
 Claude Code (desktop), model `claude-sonnet-5-5`; no other assistant. Libraries and models are
 in `README.md`. In `prompt_history/`, my email, account organisation id and participant number
 are redacted.
 **Details the assistant proposed and I accepted:** the embedding model; numbers (20 and 5
-records, score cut-off -11, forget similarity 0.63, 60-minute clash margin, 24-hour drafts,
+records, 4 linked, 6 upcoming, score cut-off -11, forget similarity 0.63, 60-minute clash margin, 24-hour drafts,
 09:00 scheduling); speaker set by code; code backstops for spoken rules and allergies; the
 unsupported-word block; tool choice by keywords; the app page.
 
 ## 9. With another day
-Broad questions ("anything important?") can miss facts. Extraction varies between runs; one run
-missed a standing rule and a message was sent, which led to the code backstop. **Forgetting can
-delete too much** (forgetting a locker number removed gym records), and fails if the model
-misses the request. Actions update memory although the test resets the apps between jobs.
+Undated to-dos can be missed by broad questions. Extraction varies between runs; one run missed
+a standing rule and a message was sent, which led to the code backstop. **Forgetting by exact
+words** replaced a looser match that deleted too much; a reworded copy of a fact could now
+survive, and forgetting fails if the model misses the request. Actions update memory although the test resets the apps between jobs.
 Very long messages are cut to fit.

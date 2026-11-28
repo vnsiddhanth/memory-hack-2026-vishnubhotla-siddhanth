@@ -99,7 +99,8 @@ def _data(system) -> dict:
         "upcoming": [r["id"] for r in upcoming[:10]],
         "questions": _questions(snap["question"]),
         "drafts": [{"id": d["id"], "text": d["text"], "to": d["args"].get("to"), "expires": d["expires"]}
-                   for d in snap["draft"]]}
+                   for d in snap["draft"]
+                   if not now or dt.datetime.fromisoformat(d["expires"]) > dt.datetime.fromisoformat(now)]}
 
 
 def _search(system, query: str) -> dict:

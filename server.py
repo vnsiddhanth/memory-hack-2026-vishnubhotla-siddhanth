@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 SYSTEM.add_message(req["message"])
                 return self._send(200, {"ok": True})
             if self.path == "/answer":
-                out = SYSTEM.answer(req["question"])
+                out = SYSTEM.answer(req.get("question", ""))
                 if isinstance(out, str):
                     out = {"answer": out}
                 return self._send(200, {"answer": out.get("answer", ""), "evidence": out.get("evidence", []),

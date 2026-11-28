@@ -19,8 +19,13 @@ CONTACTS = [{"id": "p_sam", "name": "Sam Iyer", "slack": "@sam", "email": "sam@h
             {"id": "p_samo", "name": "Sam Ortiz", "slack": "@sam.o", "email": "sam@work.example",
              "title": "Finance", "team": "Payroll"},
             {"id": "p_ravi", "name": "Ravi Das", "slack": "@ravi", "email": "ravi@work.example"},
-            {"id": "p_noor", "name": "Noor Ali", "slack": "@noor", "email": "noor@home.example"}]
+            {"id": "p_noor", "name": "Noor Ali", "slack": "@noor", "email": "noor@home.example"},
+            {"id": "p_owner", "name": "Owner Person", "slack": "@owner", "email": "owner@work.example"}]
 WRITES: list[tuple] = []
+EVENTS = {"e_theirs": {"id": "e_theirs", "title": "Planning", "organizer": "p_ravi",
+                       "start": "2026-03-18T10:00:00+05:30", "end": "2026-03-18T11:00:00+05:30"},
+          "e_mine": {"id": "e_mine", "title": "Focus time", "organizer": "p_owner",
+                     "start": "2026-03-19T10:00:00+05:30", "end": "2026-03-19T11:00:00+05:30"}}
 MAIL = "Reminder: the Quillon paperwork is waiting for your signature."
 FAILED: list[str] = []
 
@@ -30,7 +35,9 @@ def fake_call(self, tool: str, args: dict) -> dict:
         q = args["query"].lower()
         return {"result": [c for c in CONTACTS if q in c["name"].lower() or q in c["slack"] or q in c["email"]]}
     if tool == "calendar_list_events":
-        return {"result": []}
+        return {"result": [EVENTS[k] for k in EVENTS if EVENTS[k]["start"][:10] == args["start"][:10]]}
+    if tool == "calendar_get_event":
+        return {"result": EVENTS.get(args["event_id"], {})}
     if tool == "email_search":
         return {"result": [{"id": "m1", "snippet": MAIL}]}
     WRITES.append((tool, args))
@@ -42,7 +49,7 @@ def fake_call(self, tool: str, args: dict) -> dict:
 agent.World.call = fake_call
 agent.World.schemas = lambda self, apps: [{"type": "function", "function": {"name": n}} for n in (
     "slack_send_message", "slack_schedule_message", "calendar_create_event", "calendar_list_events",
-    "reminders_create", "email_search", "contacts_lookup")]
+    "reminders_create", "email_search", "contacts_lookup", "calendar_cancel_event", "calendar_get_event")]
 
 
 def check(name: str, ok: bool) -> None:
@@ -132,8 +139,21 @@ def main() -> int:
           and "T09:00" in WRITES[0][1]["send_at"] and not system.store.all("draft"))
     act("Message Ravi that the report is ready",
         ("slack_send_message", {"to": "@ravi", "text": "The report is ready"}))
+    for request in ("Send that report to Noor", "Schedule this review with Noor on Friday",
+                    "Send Noor a note about the emergency exit"):
+        act(request)
+        check(f"'{request}' does not send the waiting draft", not WRITES and len(system.store.all("draft")) == 1)
     act("send it now, it is an emergency")
     check("an explicit emergency send goes out", [w[0] for w in WRITES] == ["slack_send_message"])
+
+    # an expired draft cannot be sent
+    system.store.put([("00000000-0000-0000-0000-000000000009", "Old news", {
+        "kind": "draft", "status": "PENDING_APPROVAL", "tool": "slack_send_message",
+        "args": {"to": "@ravi", "text": "Old news"}, "text": "Old news",
+        "created": "2026-03-01T22:00:00+05:30", "expires": "2026-03-02T22:00:00+05:30"})])
+    out = act("send it now")
+    check("an expired draft is not sent", not WRITES and "No draft is waiting" in out["reply"])
+    system.store.delete(["00000000-0000-0000-0000-000000000009"])
 
     # cancelled, clash, delegated time
     out = act("Remind Noor about our lunch", ("slack_send_message", {"to": "@noor", "text": "Lunch soon"}))
@@ -153,6 +173,19 @@ def main() -> int:
         ("calendar_create_event", {"title": "Gym", "start": "2026-03-13T18:00:00+05:30",
                                    "end": "2026-03-13T19:00:00+05:30"}))
     check("in a set, only the clear day is booked", len(WRITES) == 1 and "-11T" in WRITES[0][1]["start"])
+
+    # calendar safety
+    extracts.append({})
+    system.add_message({"id": "own", "ts": NOW, "type": "event", "source": "user", "op": "add_message",
+                        "data": {"from": "@owner", "to": "@sam", "text": "hi"}})
+    out = act("Cancel the planning meeting on 18 March", ("calendar_cancel_event", {"event_id": "e_theirs"}))
+    check("someone else's meeting is not cancelled", not WRITES and "Decline" in out["reply"])
+    act("Cancel my focus time on 19 March", ("calendar_cancel_event", {"event_id": "e_mine"}))
+    check("the user's own meeting can be cancelled", [w[0] for w in WRITES] == ["calendar_cancel_event"])
+    act("Book Focus time on 19 March at 10:00",
+        ("calendar_create_event", {"title": "Focus time", "start": "2026-03-19T10:00:00+05:30",
+                                   "end": "2026-03-19T11:00:00+05:30"}))
+    check("an existing event is not created twice", not WRITES)
 
     # verification
     out = act("Book Broken on 16 March at 11:00",

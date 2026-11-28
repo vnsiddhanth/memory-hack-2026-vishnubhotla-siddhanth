@@ -33,8 +33,10 @@ SPOKEN_ALLERGY = re.compile(r"\bI(?:'m| am)\s+allergic\s+to\s+([a-z][a-z '-]{1,4
 MEAL = re.compile(r"\b(breakfast|brunch|lunch|dinner|supper|meal|restaurant|cafe|picnic|party|outing|treat|"
                   r"eat(?:ing)? out|cook(?:ing)?)\b", re.I)
 PLANNING = re.compile(r"\b(plan|book|host|hosting|invite|reserve|organi[sz]e|set up|cook|going|take|order|menu)\w*", re.I)
-LIST_ASK = re.compile(r"\b(show|list|display|see|read|what(?:'s| is| are| did| have)?)\b.{0,50}\b(scheduled|slack|"
-                      r"messages?|drafts?)\b", re.I)
+LIST_ASK = re.compile(
+    r"^\s*(?:(?:please|can you|could you)\s+)?(?:show|list|display)\b.{0,40}\b(?:messages?|slack|drafts?|scheduled)\b|"
+    r"^\s*what(?:\s+(?:slack|scheduled|unsent))?\s+(?:messages?|drafts?)\b.{0,40}\b(?:do i have|have i|"
+    r"did i (?:send|schedule)|are (?:there|scheduled|waiting))|^\s*what(?:'s| is| have i)\s+scheduled\b", re.I)
 
 CLINICIAN = re.compile(r"\b(doctor|dr|physician|dietician|nutritionist|dentist)\b", re.I)
 # wording that says the user is the one it applies to

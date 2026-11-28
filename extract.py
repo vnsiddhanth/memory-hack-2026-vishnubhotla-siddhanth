@@ -21,9 +21,12 @@ from it, and set "reported_from" to who it came from.
 Keep only facts about the user or a person they deal with, and interactions with them. Skip
 small talk, newsletters and automated mail: return empty lists. A channel post that neither
 mentions the user nor asks something of them is a broadcast: skip it too.
+Facts about the user include anything they did, finished, skipped, bought, booked or noted,
+however small: progress, counts, codes and places are what they will ask about later.
 Calendar events, tickets and reminders that involve the user are facts: record them.
 In a chat, take facts only from the user's turns; assistant turns are context.
-In record text call the user "the user", and name every other person involved.
+In record text call the user "the user", and name every other person involved. Write dates as
+calendar dates (such as "5 June"), never "today", "tomorrow" or "next week".
 One fact per record: where someone parks and when they swim are two records.
 
 {
@@ -120,6 +123,25 @@ def build_prompt(message: dict, me: dict, known: list[str], app_facts: list[str]
     while approx_tokens(body) > room and body:  # cut very long messages to fit
         body = body[:int(len(body) * 0.9)]
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": head + body}]
+
+
+def salvage(reply: str) -> dict:
+    """From a reply cut off part way, take every complete item. Raises ValueError if none."""
+    decoder, out = json.JSONDecoder(), {"people": [], "records": [], "forgets": [], "job_changed": False}
+    for key in ("people", "records", "forgets"):
+        start = re.search(rf'"{key}"\s*:\s*\[', reply)
+        at = start.end() if start else len(reply)
+        while at < len(reply):
+            gap = re.compile(r"[\s,]*").match(reply, at).end()
+            try:
+                item, at = decoder.raw_decode(reply, gap)
+            except ValueError:
+                break
+            if isinstance(item, dict):
+                out[key].append(item)
+    if not (out["records"] or out["forgets"]):
+        raise ValueError("nothing complete in the model reply")
+    return out
 
 
 def parse(reply: str) -> dict:

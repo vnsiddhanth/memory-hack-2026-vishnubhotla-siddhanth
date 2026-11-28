@@ -25,7 +25,11 @@ def fake_llm(messages, **kwargs) -> str:
     system, body = messages[0]["content"], messages[1]["content"]
     if system.startswith("You file one message"):
         CALLS.append("extract")
-        return json.dumps(EXTRACTS.pop(0))
+        queued = EXTRACTS.pop(0)
+        if isinstance(queued, str):  # a raw reply, used to simulate a cut-off one
+            EXTRACTS.insert(0, queued) if CALLS.count("extract") % 2 else None
+            return queued
+        return json.dumps(queued)
     if system.startswith("You maintain"):
         CALLS.append("gate")
         facts = dict(re.findall(r"^([on]\d+) \[.*?\] (.*)$", body, re.M))
@@ -192,6 +196,56 @@ def main() -> int:
     out = system.answer("Which company made me a job offer?")
     check("nothing about it can be retrieved afterwards",
           "quillon" not in (json.dumps(out) + " ".join(SHOWN)).lower())
+
+    # malformed messages are handled, not lost to an error
+    system.reset()
+    odd = [{"id": "m1", "ts": "2026-03-01T10:00:00+05:30", "type": "chat", "turns": None},
+           {"id": "m2", "ts": "2026-03-01T10:01:00+05:30", "type": "chat", "turns": [{"role": "user", "content": None}]},
+           {"id": "m3", "ts": "2026-03-01T10:02:00+05:30", "type": "chat", "turns": ["hello"]},
+           {"id": "m4", "ts": "2026-03-01T10:03:00+05:30", "type": "event", "source": "inbound",
+            "op": "add_message", "data": "oops"},
+           {"ts": "not a time", "type": "chat"}]
+    errors = 0
+    for message in odd:
+        EXTRACTS.append({})
+        try:
+            system.add_message(message)
+        except Exception:
+            errors += 1
+    check("oddly shaped messages are accepted", errors == 0)
+    check("an empty question is answered I don't know", system.answer("  ")["answer"] == "I don't know."
+          and system.answer(None)["answer"] == "I don't know.")
+
+    # a reply cut off part way keeps its complete facts
+    cut = ('{"people": [], "records": [{"people": ["me"], "section": "preference", '
+           '"text": "The user keeps a canoe in the shed."}, {"people": ["me"], "section": "pref')
+    EXTRACTS.clear()
+    CALLS.clear()
+    EXTRACTS.append(cut)
+    system.add_message({"id": "m6", "ts": "2026-03-01T10:05:00+05:30", "type": "chat",
+                        "turns": [{"role": "user", "content": "Lots of things"}]})
+    EXTRACTS.clear()
+    check("complete facts survive a cut-off reply", status("canoe in the shed") == "current")
+    send({"records": [fact("The user will water the ferns.", time="next week sometime")]}, "Water ferns")
+    check("a time that is not a date is not stored as one", records("ferns")[0]["time"] is None)
+
+    # forgetting deletes what contains the words, not merely similar facts
+    send({"records": [fact("The user's gym locker number is 31."), fact("The user goes to the gym at dawn.")]},
+         "Gym things")
+    send({"forgets": [{"quote": "forget my locker number", "keywords": ["locker number"]}]},
+         "Please forget my locker number")
+    check("forgetting by exact words keeps related facts",
+          status("locker number is 31") == "absent" and status("gym at dawn") == "current")
+
+    # answers can join facts, and know what is coming
+    send({"records": [fact("Aunt Ilse invited the user to a housewarming on 21 December.", "meetup", time="2026-12-21"),
+                      fact("The user booked the 6:40 train for the 21st.", "location", time="2026-12-21T06:40")]},
+         "Aunt and train")
+    out = system.answer("What did Aunt Ilse invite me to?")
+    check("a fact on the same date is sent along", any("6:40 train" in e["text"] for e in out["evidence"]))
+    out = system.answer("Anything important coming up?")
+    check("a question about what is coming includes dated facts",
+          {"housewarming", "6:40"} <= {w for w in ("housewarming", "6:40") for e in out["evidence"] if w in e["text"]})
 
     system.reset()
     check("reset empties memory", not system.store.all("record") and not system.store.all("person"))

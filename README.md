@@ -331,7 +331,8 @@ it is built into the code.
 dense + BM25 search fused with RRF, then a local reranker), and a model gate (`reconcile.py`)
 decides UPDATE, INSERT, DELETE or NOOP; old records are kept, marked replaced or cancelled.
 Forget requests delete permanently. `/answer` retrieves the same way, sends only records above
-a score cut-off to the model, and otherwise says "I don't know."
+a score cut-off (with records linked to them by person or date, and upcoming dated records for
+"what is coming up" questions) to the model, and otherwise says "I don't know."
 
 **How `/act` works** (`agent.py`, `guard.py`): memory is read first, and only the tools the
 request needs are loaded. Reads run directly. Every write is checked in code before it runs:

@@ -32,8 +32,14 @@ APP_WORDS = {
     "tasks": r"ticket|task|\b[A-Z]{2,5}-\d+|status|backlog",
     "docs": r"\bdoc|document|comment|runbook|notes",
 }
-APPROVAL = re.compile(r"^\W*(yes\W+)?(please\W+)?(go ahead and\W+)?(send (it|that|this|the (message|draft))|"
-                      r"send now|schedule (it|that|this|the (message|draft)))\b", re.I)
+# the whole request must be an approval: "send that report to Sam" is a new job, not one
+FILLER = (r"(?:\W+(?:now|anyway|please|thanks|for|tomorrow|morning|later|in|the|it|its|it's|is|an?|"
+          r"emergency|urgent|really))*\W*$")
+APPROVAL = re.compile(r"^\W*(?:yes\W+)?(?:please\W+)?(?:go ahead(?:\W+and)?\W+)?(?:send (?:it|that|this|the (?:message|draft))|"
+                      r"send now|schedule (?:it|that|this|the (?:message|draft)))" + FILLER, re.I)
+URGENT = re.compile(r"^\W*(?:it'?s|it is|this is)\s+(?:an\s+)?(?:emergency|urgent)\W+send(?:\W+(?:it|that|now))*\W*$", re.I)
+
+STANDING = re.compile(r"\b(never|always|must|do not|don'?t|avoids?|only)\b", re.I)
 
 SYSTEM = """You are the user's assistant and act for them with the tools. MEMORY is your source of
 truth: it knows things the apps do not (flights, cancellations, changes, standing rules).
@@ -145,14 +151,12 @@ class Act:
 
     def approve(self) -> str | None:
         """Run a waiting draft when the user now says to send or schedule it."""
-        urgent = re.search(r"\bemergency\b", self.request, re.I) and re.search(r"\bsend\b", self.request, re.I) \
-            and len(self.request.split()) <= 15
+        urgent = URGENT.search(self.request)
         if not (APPROVAL.search(self.request) or urgent):
             return None
-        drafts = [d for d in self.memory.store.all("draft")
-                  if dt.datetime.fromisoformat(d["expires"]) > self.job.now]
+        drafts = self.live_drafts()
         if not drafts:
-            return None
+            return "No draft is waiting for approval (drafts expire after 24 hours), so nothing was sent."
         draft = max(drafts, key=lambda d: d["created"])
         tool, args = draft["tool"], dict(draft["args"])
         if re.search(r"\bschedule\b", self.request, re.I) and not urgent:
@@ -170,6 +174,11 @@ class Act:
         self.remember(tool, args, outcome["result"])
         return describe(tool, args)
 
+    def live_drafts(self) -> list[dict]:
+        """Drafts still waiting: an expired one can no longer be sent or offered."""
+        return [d for d in self.memory.store.all("draft")
+                if dt.datetime.fromisoformat(d["expires"]) > self.job.now]
+
     # ------------------------------------------------------------ memory ----
     def context(self) -> str:
         """What memory says, chosen without a model call."""
@@ -178,10 +187,11 @@ class Act:
         found = self.memory.store.hybrid_search(self.request, ("current", "proposed", "replaced", "cancelled"))
         related = [r for _, r in self.memory.store.rerank(self.request, found, 8)]
         self.related = related
-        rules = [r for r in self.records if r.get("rule") and r["status"] == "current"]
+        rules = [r for r in self.records if r["status"] == "current" and (r.get("rule") or (
+            r["said_by"] == "me" and r["section"] == "preference" and STANDING.search(r["text"])))][-10:]
         soon = sorted((r for r in self.records if r["status"] == "current" and r["section"] != "preference"
                        and (r.get("time") or "")[:10] >= self.now[:10]), key=lambda r: r["time"])[:10]
-        drafts = [d["text"] for d in self.memory.store.all("draft")]
+        drafts = [d["text"] for d in self.live_drafts()]
         parts = [f"Now: {self.now} ({self.job.now:%A})"]
         for title, rows in (("STANDING RULES", rules), ("UPCOMING COMMITMENTS AND DEADLINES", soon),
                             ("RELATED MEMORY", related)):

@@ -290,6 +290,25 @@ class Job:
                 slot += dt.timedelta(minutes=30)
         return free[:4]
 
+    def others_meeting(self, event_id: str) -> bool:
+        """True when the event was organised by someone other than the user."""
+        me = self.people.get("me", {})
+        mine = {me.get("slack"), *me.get("emails", [])} - {None, ""}
+        for key in mine:
+            self.lookup(key.lstrip("@"))
+        own = {c["id"] for c in self.contacts.values()
+               if (c.get("slack") or "").lower() in mine or (c.get("email") or "").lower() in mine}
+        organiser = (self.call("calendar_get_event", {"event_id": event_id}).get("result") or {}).get("organizer")
+        return bool(own and organiser and organiser not in own)
+
+    def duplicate(self, args: dict) -> bool:
+        start, title = str(args.get("start", "")), words(str(args.get("title", "")))
+        zone = self.now.isoformat()[19:]
+        events = self.call("calendar_list_events", {"start": f"{start[:10]}T00:00:00{zone}",
+                                                    "end": f"{start[:10]}T23:59:00{zone}"}).get("result") or []
+        return any(e.get("status") != "cancelled" and e.get("start", "")[:16] == start[:16]
+                   and words(e.get("title", "")) == title for e in events)
+
     def check_event(self, tool: str, args: dict) -> str | None:
         old = {}
         if tool == "calendar_update_event":
@@ -351,8 +370,15 @@ def outgoing_text(args: dict) -> str:
 
 def check(job: Job, tool: str, args: dict) -> dict | None:
     """May this write run? None means yes."""
-    if tool in NEEDS_WORD and not re.search(NEEDS_WORD[tool], job.request, re.I):
+    leaving = tool == "calendar_respond" and args.get("response") == "declined" \
+        and re.search(r"cancel|drop out|pull out", job.request, re.I)
+    if tool in NEEDS_WORD and not leaving and not re.search(NEEDS_WORD[tool], job.request, re.I):
         return {"reason": f"The request did not ask for {tool}. Ask first."}
+    if tool == "calendar_cancel_event" and job.others_meeting(args.get("event_id", "")):
+        return {"reason": "Someone else organised that meeting, so cancelling would cancel it for everyone. "
+                          "Decline it instead."}
+    if tool == "calendar_create_event" and job.duplicate(args):
+        return {"reason": "That event is already on the calendar, so no second copy was made."}
     me = job.people.get("me", {})
     own = {me.get("slack"), *me.get("emails", []), "me"}
     to = [x for x in recipients(job, tool, args) if str(x).lower() not in own]
